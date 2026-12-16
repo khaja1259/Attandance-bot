@@ -1,6 +1,6 @@
 import unittest
 
-from attendance_monitor import parse_attendance_rows
+from attendance_monitor import format_change_alert, parse_attendance_rows
 
 
 class AttendanceParserTests(unittest.TestCase):
@@ -43,6 +43,17 @@ class AttendanceParserTests(unittest.TestCase):
                 [["Month", "Total Class(s)", "Present Class(s)"], ["December", "46", "27"]]
             )
         )
+
+    def test_change_alert_sends_table_and_new_missed_rows(self):
+        message = format_change_alert(
+            "Subject | Classes Held | Classes Present\nSample Subject | 2 | 0",
+            ["Sample Subject | 2 | 0"],
+            True,
+        )
+
+        self.assertIn("Current subject attendance:", message)
+        self.assertIn("Sample Subject | 2 | 0", message)
+        self.assertIn("New missed-class entry detected.", message)
 
 
 if __name__ == "__main__":

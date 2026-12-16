@@ -100,6 +100,31 @@ def parse_attendance_rows(table_rows):
     return header_index, table_text, absent_rows
 
 
+def format_change_alert(table_text, new_absent, table_changed):
+    if not table_changed and not new_absent:
+        return None
+
+    details = []
+    if table_changed:
+        details.extend(
+            [
+                "Attendance table updated in the ERP.",
+                "",
+                "Current subject attendance:",
+                table_text,
+            ]
+        )
+    if new_absent:
+        details.extend(
+            [
+                "",
+                f"New missed-class entr{'y' if len(new_absent) == 1 else 'ies'} detected.",
+            ]
+        )
+        details.extend(f"- {row}" for row in new_absent[:10])
+    return "\n".join(details)
+
+
 def click_visible_text(page, text):
     locator = page.get_by_text(text, exact=True)
     deadline = time.monotonic() + TIMEOUT_MS / 1000
@@ -330,17 +355,8 @@ def check_once(notify=True, alert_on_first_run=True):
         )
         table_changed = table_hash != previous.get("table_hash")
 
-    alert_message = None
-    if new_absent or table_changed:
-        details = []
-        if table_changed:
-            details.append("Attendance table updated in the ERP.")
-        if new_absent:
-            details.append(
-                f"New absent entr{'y' if len(new_absent) == 1 else 'ies'} detected."
-            )
-            details.extend(f"- {row}" for row in new_absent[:10])
-        alert_message = "\n".join(details)
+    alert_message = format_change_alert(table_text, new_absent, table_changed)
+    if alert_message:
         if notify:
             send_telegram_message(alert_message)
             print("Telegram alert sent.")

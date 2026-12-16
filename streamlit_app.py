@@ -15,11 +15,7 @@ import streamlit as st
 from playwright.sync_api import Error as PlaywrightError
 from streamlit.errors import StreamlitSecretNotFoundError
 
-from attendance_monitor import collect_attendance
-from attendance_dashboard_data import (
-    dataframe_from_table_text,
-    enrich_attendance_frame,
-)
+from attendance_monitor import collect_attendance, format_change_alert
 from telegram_api import TelegramAPIError, telegram_api_call
 
 
@@ -162,11 +158,24 @@ def run_manual_check():
 
     if previous is None:
         try:
+            sent = send_change_alert(
+                f"Initial attendance baseline:\n\n{table_text}"
+            )
+        except TelegramAPIError as error:
+            st.warning(f"Could not send the initial attendance to Telegram: {error}")
+            return
+        if not sent:
+            st.warning(
+                "Configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Streamlit "
+                "secrets to send attendance updates to Telegram."
+            )
+            return
+        try:
             write_snapshot(table_hash, absent_rows)
         except OSError as error:
             st.error(f"Could not save the attendance baseline: {error}")
             return
-        st.info("Initial comparison baseline saved to local state.")
+        st.success("Initial attendance summary sent to Telegram.")
     else:
         new_absent = list(
             (
@@ -177,13 +186,13 @@ def run_manual_check():
         table_changed = table_hash != previous.get("table_hash")
 
         if new_absent or table_changed:
-            alert_lines = []
-            if table_changed:
-                alert_lines.append("Attendance Details table updated in the ERP.")
-            if new_absent:
-                alert_lines.append("New missed-class entries detected.")
+            alert_message = format_change_alert(
+                table_text,
+                new_absent,
+                table_changed,
+            )
             try:
-                sent = send_change_alert("\n".join(alert_lines))
+                sent = send_change_alert(alert_message)
             except TelegramAPIError as error:
                 st.warning(f"Telegram alert failed: {error}")
                 sent = False
@@ -203,55 +212,15 @@ def run_manual_check():
         else:
             st.success("Attendance details loaded; no changes detected.")
 
-    st.session_state["latest_attendance"] = {
-        "table_text": table_text,
-        "absent_rows": absent_rows,
-    }
-
 
 require_dashboard_login()
 
 st.title("LBRCE Attendance")
-st.caption("Manual attendance summary from the ERP portal.")
+st.caption("Attendance results and change details are sent to your Telegram bot.")
 st.warning(
     "This dashboard checks only when you press the button. It does not run "
     "automatically while the page is closed or the Streamlit app is asleep."
 )
-st.info(
-    "The ERP page provides cumulative subject totals, not a day-by-day "
-    "attendance log. Missed classes are inferred when Classes Held is greater "
-    "than Classes Present."
-)
 
 if st.button("Check attendance now", type="primary"):
     run_manual_check()
-
-latest = st.session_state.get("latest_attendance")
-if latest:
-    st.subheader("Attendance Details")
-    frame = dataframe_from_table_text(latest["table_text"])
-    if frame.empty:
-        st.code(latest["table_text"])
-    else:
-        try:
-            frame, total_held, total_present, overall_percentage = (
-                enrich_attendance_frame(frame)
-            )
-        except ValueError as error:
-            st.error(f"Could not summarize the attendance table: {error}")
-        else:
-            summary_columns = st.columns(4)
-            summary_columns[0].metric("Subjects", len(frame))
-            summary_columns[1].metric("Classes held", total_held)
-            summary_columns[2].metric("Classes present", total_present)
-            summary_columns[3].metric(
-                "Overall attendance",
-                f"{overall_percentage:.1f}%",
-            )
-        st.dataframe(frame, hide_index=True, width="stretch")
-
-    st.metric("Subjects with missed classes", len(latest["absent_rows"]))
-    if latest["absent_rows"]:
-        st.subheader("Subjects with missed classes")
-        for row in latest["absent_rows"]:
-            st.write(f"- {row}")

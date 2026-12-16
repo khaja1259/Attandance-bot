@@ -26,6 +26,6 @@ environment setup and Docker deployment instructions. The `/today` command
 shows the cumulative Attendance Details summary provided by the ERP page.
 
 ### Streamlit dashboard
-`streamlit_app.py` provides a password-protected, manual attendance dashboard.
-It checks only when the user presses the button; it is not an always-on monitor.
-See `STREAMLIT_DEPLOY.md` for local setup and Community Cloud deployment.
+`streamlit_app.py` provides a password-protected manual check page. It does not
+display attendance details; it sends the current subject table and changes to
+Telegram. It is not an always-on monitor. See `STREAMLIT_DEPLOY.md` for setup.

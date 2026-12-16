@@ -1,14 +1,15 @@
 # Streamlit attendance dashboard
 
 This is a password-protected, **manual-check** dashboard. It reads the ERP only
-when you click **Check attendance now**. Streamlit Community Cloud is not a
-reliable always-on scheduler, so this dashboard does not guarantee five-minute
-checks or alerts while closed. Use a Worker Cron Trigger or an always-on VM for
-that requirement.
+when you click **Check attendance now** and does not display subject attendance
+in the dashboard. It sends the current subject table and change details to the
+configured Telegram chat. Streamlit Community Cloud is not a reliable
+always-on scheduler, so it does not guarantee five-minute checks or alerts
+while closed. Use a Worker Cron Trigger or an always-on VM for that requirement.
 
 The portal's Attendance Details page shows cumulative subject totals, not
-day-by-day attendance events. The dashboard identifies a subject with missed
-classes when `Classes Held` is greater than `Classes Present`.
+day-by-day attendance events. Missed classes are inferred when `Classes Held`
+is greater than `Classes Present`.
 
 ## Local run
 
@@ -30,9 +31,9 @@ in chat. Then start the app:
 python -m streamlit run .\streamlit_app.py
 ```
 
-The first successful check records a baseline in the local
-`last_status_streamlit.json` file. Later manual checks compare against that
-baseline and can send a Telegram alert. Streamlit Community Cloud's local
+The first successful check sends the current table to Telegram and records a
+baseline in the local `last_status_streamlit.json` file. Later manual checks
+send the full table when it changes. Streamlit Community Cloud's local
 filesystem is not durable across all app restarts or redeployments, so this is
 not reliable duplicate prevention for a background monitor.
 
@@ -57,6 +58,5 @@ not reliable duplicate prevention for a background monitor.
    `#ContentPlaceHolder1_gvStdHistory` grid first, but a successful deployment
    does not by itself confirm that the live ERP login/navigation works.
 
-The Streamlit app only sends Telegram messages when a user manually checks and
-the table has changed relative to that browser session's baseline. It cannot
+The Streamlit app only checks when a user manually clicks the button. It cannot
 replace a continuously running Telegram bot or scheduled worker.
