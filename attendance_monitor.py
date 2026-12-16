@@ -40,6 +40,65 @@ def parse_count(value):
     return int(match.group()) if match else None
 
 
+def parse_attendance_rows(table_rows):
+    header_index = next(
+        (
+            index
+            for index, row in enumerate(table_rows)
+            if any("subject" in cell.casefold() for cell in row)
+            and any(
+                "held" in cell.casefold() and "class" in cell.casefold()
+                for cell in row
+            )
+            and any(
+                "present" in cell.casefold() and "class" in cell.casefold()
+                for cell in row
+            )
+        ),
+        None,
+    )
+    if header_index is None:
+        return None
+
+    table_text = "\n".join(
+        " | ".join(normalize(cell) for cell in row)
+        for row in table_rows
+        if any(normalize(cell) for cell in row)
+    )
+    header = [normalize(cell).casefold() for cell in table_rows[header_index]]
+    subject_column = next(i for i, cell in enumerate(header) if "subject" in cell)
+    held_column = next(
+        i for i, cell in enumerate(header) if "class" in cell and "held" in cell
+    )
+    present_column = next(
+        i for i, cell in enumerate(header) if "class" in cell and "present" in cell
+    )
+    status_column = next(
+        (i for i, cell in enumerate(header) if "status" in cell),
+        None,
+    )
+
+    absent_rows = []
+    for row in table_rows[header_index + 1:]:
+        if max(subject_column, held_column, present_column) >= len(row):
+            continue
+        held_count = parse_count(row[held_column])
+        present_count = parse_count(row[present_column])
+        status_is_absent = (
+            status_column is not None
+            and status_column < len(row)
+            and re.search(r"\babsent\b", row[status_column], re.IGNORECASE)
+        )
+        if status_is_absent or (
+            held_count is not None
+            and present_count is not None
+            and held_count > present_count
+        ):
+            absent_rows.append(normalize(" | ".join(row)))
+    absent_rows.sort()
+    return header_index, table_text, absent_rows
+
+
 def click_visible_text(page, text):
     locator = page.get_by_text(text, exact=True)
     deadline = time.monotonic() + TIMEOUT_MS / 1000
@@ -131,6 +190,10 @@ def collect_attendance(username=None, password=None):
             table_text = ""
             table_rows = []
             visible_table_counts = []
+            attendance_table_selector = os.getenv(
+                "ATTENDANCE_TABLE_SELECTOR",
+                "#ContentPlaceHolder1_gvStdHistory",
+            )
             deadline = time.monotonic() + TIMEOUT_MS / 1000
             while time.monotonic() < deadline and table is None:
                 frames = page.frames
@@ -139,6 +202,29 @@ def collect_attendance(username=None, password=None):
                 for frame in frames:
                     visible_tables = frame.locator("table:visible")
                     visible_table_counts.append(visible_tables.count())
+
+                    preferred_tables = frame.locator(attendance_table_selector)
+                    preferred_count = preferred_tables.count()
+                    preferred_matches = 0
+                    for table_index in range(preferred_count):
+                        candidate = preferred_tables.nth(table_index)
+                        if not candidate.is_visible():
+                            continue
+                        rows = candidate.evaluate(
+                            """table => Array.from(table.rows, row =>
+                                Array.from(row.cells, cell =>
+                                    (cell.innerText || cell.textContent || '').trim()
+                                )
+                            )"""
+                        )
+                        parsed = parse_attendance_rows(rows)
+                        if parsed is not None:
+                            matching_tables.append((candidate, rows, parsed))
+                            preferred_matches += 1
+
+                    if preferred_matches:
+                        continue
+
                     for table_index in range(visible_tables.count()):
                         candidate = visible_tables.nth(table_index)
                         rows = candidate.evaluate(
@@ -148,39 +234,18 @@ def collect_attendance(username=None, password=None):
                                 )
                             )"""
                         )
-                        header_index = next(
-                            (
-                                index
-                                for index, row in enumerate(rows)
-                                if any("subject" in cell.casefold() for cell in row)
-                                and any(
-                                    "held" in cell.casefold()
-                                    and "class" in cell.casefold()
-                                    for cell in row
-                                )
-                                and any(
-                                    "present" in cell.casefold()
-                                    and "class" in cell.casefold()
-                                    for cell in row
-                                )
-                            ),
-                            None,
-                        )
-                        if header_index is not None:
-                            matching_tables.append(
-                                (candidate, rows, header_index)
-                            )
+                        parsed = parse_attendance_rows(rows)
+                        if parsed is not None:
+                            matching_tables.append((candidate, rows, parsed))
 
                 if matching_tables:
-                    table, table_rows, header_index = max(
+                    table, table_rows, parsed = max(
                         matching_tables,
-                        key=lambda candidate: len(candidate[1]) - candidate[2] - 1,
+                        key=lambda candidate: (
+                            len(candidate[1]) - candidate[2][0] - 1
+                        ),
                     )
-                    table_text = "\n".join(
-                        " | ".join(normalize(cell) for cell in row)
-                        for row in table_rows
-                        if any(normalize(cell) for cell in row)
-                    )
+                    _, table_text, absent_rows = parsed
                 if table is None:
                     page.wait_for_timeout(500)
 
@@ -205,38 +270,6 @@ def collect_attendance(username=None, password=None):
             if not table_text:
                 raise RuntimeError("The attendance table loaded but was empty.")
 
-            header = [normalize(cell).casefold() for cell in table_rows[header_index]]
-            subject_column = next(i for i, cell in enumerate(header) if "subject" in cell)
-            held_column = next(
-                i for i, cell in enumerate(header)
-                if "class" in cell and "held" in cell
-            )
-            present_column = next(
-                i for i, cell in enumerate(header)
-                if "class" in cell and "present" in cell
-            )
-            status_column = next(
-                (i for i, cell in enumerate(header) if "status" in cell),
-                None,
-            )
-            absent_rows = []
-            for row in table_rows[header_index + 1:]:
-                if max(subject_column, held_column, present_column) >= len(row):
-                    continue
-                held_count = parse_count(row[held_column])
-                present_count = parse_count(row[present_column])
-                status_is_absent = (
-                    status_column is not None
-                    and status_column < len(row)
-                    and re.search(r"\babsent\b", row[status_column], re.IGNORECASE)
-                )
-                if status_is_absent or (
-                    held_count is not None
-                    and present_count is not None
-                    and held_count > present_count
-                ):
-                    absent_rows.append(normalize(" | ".join(row)))
-            absent_rows.sort()
             return table_text, absent_rows
         finally:
             browser.close()

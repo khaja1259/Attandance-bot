@@ -49,9 +49,10 @@ not reliable duplicate prevention for a background monitor.
 4. Deploy and test manually. The app attempts to install Chromium on the first
    check if it is not already present; that first launch may take several
    minutes or fail if the host cannot install/run the browser dependencies.
-5. Confirm the automated page is actually reading the attendance table before
-   relying on it. The current scraper has previously reported zero visible
-   tables, so successful deployment does not by itself mean live checks work.
+5. Confirm the automated page is actually reading all subject rows before
+   relying on it. The scraper now targets the verified
+   `#ContentPlaceHolder1_gvStdHistory` grid first, but a successful deployment
+   does not by itself confirm that the live ERP login/navigation works.
 
 The Streamlit app only sends Telegram messages when a user manually checks and
 the table has changed relative to that browser session's baseline. It cannot

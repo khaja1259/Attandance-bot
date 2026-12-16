@@ -11,12 +11,15 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
 from playwright.sync_api import Error as PlaywrightError
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from attendance_monitor import collect_attendance
+from attendance_dashboard_data import (
+    dataframe_from_table_text,
+    enrich_attendance_frame,
+)
 from telegram_api import TelegramAPIError, telegram_api_call
 
 
@@ -92,34 +95,6 @@ def require_dashboard_login():
     st.stop()
 
 
-def dataframe_from_table_text(table_text):
-    rows = [
-        [cell.strip() for cell in line.split(" | ")]
-        for line in table_text.splitlines()
-        if line.strip()
-    ]
-    header_index = next(
-        (
-            index
-            for index, row in enumerate(rows)
-            if any("subject" in cell.casefold() for cell in row)
-            and any("held" in cell.casefold() for cell in row)
-            and any("present" in cell.casefold() for cell in row)
-        ),
-        None,
-    )
-    if header_index is None:
-        return pd.DataFrame()
-
-    headers = rows[header_index]
-    data = [
-        row
-        for row in rows[header_index + 1:]
-        if len(row) == len(headers)
-    ]
-    return pd.DataFrame(data, columns=headers)
-
-
 def send_change_alert(message):
     token = setting("TELEGRAM_BOT_TOKEN")
     chat_id = setting("TELEGRAM_CHAT_ID")
@@ -191,7 +166,7 @@ def run_manual_check():
         except OSError as error:
             st.error(f"Could not save the attendance baseline: {error}")
             return
-        st.info("Initial comparison baseline saved for this browser session.")
+        st.info("Initial comparison baseline saved to local state.")
     else:
         new_absent = list(
             (
@@ -254,13 +229,28 @@ if st.button("Check attendance now", type="primary"):
 latest = st.session_state.get("latest_attendance")
 if latest:
     st.subheader("Attendance Details")
-    st.metric("Subjects with missed classes", len(latest["absent_rows"]))
     frame = dataframe_from_table_text(latest["table_text"])
     if frame.empty:
         st.code(latest["table_text"])
     else:
-        st.dataframe(frame, hide_index=True, use_container_width=True)
+        try:
+            frame, total_held, total_present, overall_percentage = (
+                enrich_attendance_frame(frame)
+            )
+        except ValueError as error:
+            st.error(f"Could not summarize the attendance table: {error}")
+        else:
+            summary_columns = st.columns(4)
+            summary_columns[0].metric("Subjects", len(frame))
+            summary_columns[1].metric("Classes held", total_held)
+            summary_columns[2].metric("Classes present", total_present)
+            summary_columns[3].metric(
+                "Overall attendance",
+                f"{overall_percentage:.1f}%",
+            )
+        st.dataframe(frame, hide_index=True, width="stretch")
 
+    st.metric("Subjects with missed classes", len(latest["absent_rows"]))
     if latest["absent_rows"]:
         st.subheader("Subjects with missed classes")
         for row in latest["absent_rows"]:
