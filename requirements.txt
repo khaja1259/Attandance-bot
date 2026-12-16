@@ -1,1 +1,2 @@
--r requirements-streamlit.txt
+playwright>=1.51,<2
+requests>=2.31,<3

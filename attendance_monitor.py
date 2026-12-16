@@ -2,6 +2,7 @@
 """Check an attendance table once and send Telegram alerts when it changes."""
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -145,11 +146,30 @@ def read_state():
         return json.load(state_file)
 
 
+def require_state_hmac_key():
+    key = os.getenv("ATTENDANCE_STATE_HMAC_KEY")
+    if os.getenv("GITHUB_ACTIONS", "").lower() == "true" and not key:
+        raise ValueError(
+            "Set ATTENDANCE_STATE_HMAC_KEY in GitHub Actions secrets."
+        )
+    return key
+
+
+def state_fingerprint(value):
+    key = require_state_hmac_key()
+    encoded = value.encode("utf-8")
+    if key:
+        digest = hmac.new(key.encode("utf-8"), encoded, hashlib.sha256).hexdigest()
+        return f"hmac-sha256:{digest}"
+    return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
+
+
 def write_state(table_hash, absent_rows):
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     state = {
+        "state_version": 2,
         "table_hash": table_hash,
-        "absent_rows": absent_rows,
+        "absent_fingerprints": [state_fingerprint(row) for row in absent_rows],
     }
     temporary_file = STATE_FILE.with_suffix(".json.tmp")
     with temporary_file.open("w", encoding="utf-8") as state_file:
@@ -233,7 +253,7 @@ def collect_attendance(username=None, password=None):
                 except PlaywrightTimeoutError as error:
                     raise RuntimeError(
                         "The ERP did not complete the login request. Verify the "
-                        "credentials in Streamlit secrets and try again."
+                        "credentials in your configured environment secrets."
                     ) from error
                 login_alert = page.locator("#alert_container #alert_div")
                 if login_alert.is_visible():
@@ -244,7 +264,7 @@ def collect_attendance(username=None, password=None):
                 if page.url == login_page_url:
                     raise RuntimeError(
                         "The ERP login request completed without signing in. "
-                        "Check the ERP account and credentials in Streamlit secrets."
+                        "Check the ERP account and configured credentials."
                     )
 
             click_visible_text(page, "Discipline")
@@ -340,9 +360,12 @@ def collect_attendance(username=None, password=None):
 
 
 def check_once(notify=True, alert_on_first_run=True):
+    require_state_hmac_key()
     table_text, absent_rows = collect_attendance()
-    table_hash = hashlib.sha256(table_text.encode("utf-8")).hexdigest()
+    table_hash = state_fingerprint(table_text)
     previous = read_state()
+    if previous is not None and previous.get("state_version") != 2:
+        previous = None
 
     if previous is None:
         # A long-running monitor starts from a baseline; a one-shot run can alert
@@ -350,9 +373,15 @@ def check_once(notify=True, alert_on_first_run=True):
         new_absent = absent_rows if alert_on_first_run else []
         table_changed = False
     else:
-        new_absent = list(
-            (Counter(absent_rows) - Counter(previous.get("absent_rows", []))).elements()
+        current_fingerprints = [state_fingerprint(row) for row in absent_rows]
+        new_fingerprint_counts = Counter(current_fingerprints) - Counter(
+            previous.get("absent_fingerprints", [])
         )
+        new_absent = []
+        for row, fingerprint in zip(absent_rows, current_fingerprints):
+            if new_fingerprint_counts[fingerprint]:
+                new_absent.append(row)
+                new_fingerprint_counts[fingerprint] -= 1
         table_changed = table_hash != previous.get("table_hash")
 
     alert_message = format_change_alert(table_text, new_absent, table_changed)

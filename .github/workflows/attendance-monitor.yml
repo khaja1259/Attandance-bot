@@ -1,0 +1,86 @@
+name: Attendance monitor
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: attendance-monitor
+  cancel-in-progress: false
+
+jobs:
+  check-attendance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      PORTAL_USERNAME: ${{ secrets.PORTAL_USERNAME }}
+      PORTAL_PASSWORD: ${{ secrets.PORTAL_PASSWORD }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      ATTENDANCE_STATE_HMAC_KEY: ${{ secrets.ATTENDANCE_STATE_HMAC_KEY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check required secrets
+        id: configuration
+        env:
+          PORTAL_USERNAME: ${{ secrets.PORTAL_USERNAME }}
+          PORTAL_PASSWORD: ${{ secrets.PORTAL_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ATTENDANCE_STATE_HMAC_KEY: ${{ secrets.ATTENDANCE_STATE_HMAC_KEY }}
+        run: |
+          if [ -z "$PORTAL_USERNAME" ] || [ -z "$PORTAL_PASSWORD" ] || \
+             [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ] || \
+             [ -z "$ATTENDANCE_STATE_HMAC_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Add the required repository Actions secrets to enable attendance checks."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.configuration.outputs.configured == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Restore Playwright browser
+        if: steps.configuration.outputs.configured == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+
+      - name: Restore attendance state
+        if: steps.configuration.outputs.configured == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: last_status.json
+          key: attendance-state-${{ github.run_id }}
+          restore-keys: attendance-state-
+
+      - name: Install dependencies
+        if: steps.configuration.outputs.configured == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m playwright install chromium
+
+      - name: Check attendance and notify Telegram
+        if: steps.configuration.outputs.configured == 'true'
+        run: python attendance_monitor.py
+
+      - name: Save attendance state
+        if: success() && steps.configuration.outputs.configured == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: last_status.json
+          key: attendance-state-${{ github.run_id }}

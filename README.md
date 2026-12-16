@@ -1,8 +1,7 @@
 # Attendance Automation
 
-Android + Python/Playwright app to automate college attendance checking.
-
-See the Setup Guide in the project for full instructions.
+Python/Playwright attendance checker with Telegram notifications, plus the
+existing Android and backend projects.
 
 ## Quick Start
 
@@ -19,13 +18,27 @@ python app.py
 ### Android
 Open `android/AttendanceApp/` in Android Studio, sync Gradle, run on emulator or device.
 
-### Telegram monitor
-The Telegram worker supports `/today`, `/check`, `/status`, and `/help`, and
-checks the ERP every 5 minutes. See [DEPLOYMENT.md](DEPLOYMENT.md) for secure
-environment setup and Docker deployment instructions. The `/today` command
-shows the cumulative Attendance Details summary provided by the ERP page.
+## Automatic Telegram attendance checks
 
-### Streamlit dashboard
-`streamlit_app.py` provides a password-protected manual check page. It does not
-display attendance details; it sends the current subject table and changes to
-Telegram. It is not an always-on monitor. See `STREAMLIT_DEPLOY.md` for setup.
+GitHub Actions runs `attendance_monitor.py` on a five-minute schedule. It logs
+in to the ERP with Playwright, stores only keyed fingerprints for duplicate
+prevention, and sends new attendance-table changes to Telegram. There is no
+Streamlit dashboard.
+
+Add these repository secrets under **Settings → Secrets and variables →
+Actions**:
+
+- `PORTAL_USERNAME`
+- `PORTAL_PASSWORD`
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
+- `ATTENDANCE_STATE_HMAC_KEY` — a random secret used to protect cached state.
+  Generate one locally with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+
+Rotate any portal or Telegram credentials previously shared in chat before
+adding them. Do not put secret values in the repository.
+
+After adding secrets, use **Actions → Attendance monitor → Run workflow** to
+test it. The scheduled job runs every five minutes, but GitHub may delay or
+skip scheduled runs during high load; this is not a guaranteed real-time
+scheduler. The first run may notify about absences already present.

@@ -1,6 +1,16 @@
+import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from attendance_monitor import format_change_alert, parse_attendance_rows
+import attendance_monitor
+from attendance_monitor import (
+    format_change_alert,
+    parse_attendance_rows,
+    state_fingerprint,
+)
 
 
 class AttendanceParserTests(unittest.TestCase):
@@ -54,6 +64,40 @@ class AttendanceParserTests(unittest.TestCase):
         self.assertIn("Current subject attendance:", message)
         self.assertIn("Sample Subject | 2 | 0", message)
         self.assertIn("New missed-class entry detected.", message)
+
+    def test_action_state_persists_only_keyed_fingerprints(self):
+        private_row = "Private Subject | 5 | 2"
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "last_status.json"
+            with patch.object(attendance_monitor, "STATE_FILE", state_path):
+                with patch.dict(
+                    os.environ,
+                    {
+                        "GITHUB_ACTIONS": "true",
+                        "ATTENDANCE_STATE_HMAC_KEY": "test-key-not-a-secret",
+                    },
+                    clear=True,
+                ):
+                    attendance_monitor.write_state("table-hash", [private_row])
+
+                    contents = state_path.read_text(encoding="utf-8")
+                    state = json.loads(contents)
+                    expected_fingerprint = state_fingerprint(private_row)
+
+        self.assertNotIn("Private Subject", contents)
+        self.assertEqual(state["state_version"], 2)
+        self.assertEqual(
+            state["absent_fingerprints"],
+            [expected_fingerprint],
+        )
+
+    def test_actions_require_a_state_hmac_secret(self):
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=True):
+            with self.assertRaisesRegex(
+                ValueError,
+                "ATTENDANCE_STATE_HMAC_KEY",
+            ):
+                state_fingerprint("sample attendance row")
 
 
 if __name__ == "__main__":
