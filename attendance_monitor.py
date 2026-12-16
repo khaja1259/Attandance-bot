@@ -198,14 +198,29 @@ def collect_attendance(username=None, password=None):
                 ).click()
                 try:
                     page.wait_for_function(
-                        "(url) => window.location.href !== url",
+                        """url => window.location.href !== url ||
+                            Boolean(document.querySelector(
+                                "#alert_container #alert_div"
+                            ))""",
                         arg=login_page_url,
                         timeout=TIMEOUT_MS,
                     )
                 except PlaywrightTimeoutError as error:
                     raise RuntimeError(
-                        "Login did not redirect; check the credentials and login selectors."
+                        "The ERP did not complete the login request. Verify the "
+                        "credentials in Streamlit secrets and try again."
                     ) from error
+                login_alert = page.locator("#alert_container #alert_div")
+                if login_alert.is_visible():
+                    message = normalize(login_alert.inner_text())
+                    raise RuntimeError(
+                        f"The ERP rejected the login: {message[:240]}"
+                    )
+                if page.url == login_page_url:
+                    raise RuntimeError(
+                        "The ERP login request completed without signing in. "
+                        "Check the ERP account and credentials in Streamlit secrets."
+                    )
 
             click_visible_text(page, "Discipline")
             click_visible_text(page, "Attendance")
