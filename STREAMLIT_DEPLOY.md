@@ -49,6 +49,9 @@ not reliable duplicate prevention for a background monitor.
 4. Deploy and test manually. The app attempts to install Chromium on the first
    check if it is not already present; that first launch may take several
    minutes or fail if the host cannot install/run the browser dependencies.
+   The scraper waits for the ERP response and then the login fields; if the
+   service still times out, the hosting environment may not be able to reach
+   the ERP reliably.
 5. Confirm the automated page is actually reading all subject rows before
    relying on it. The scraper now targets the verified
    `#ContentPlaceHolder1_gvStdHistory` grid first, but a successful deployment

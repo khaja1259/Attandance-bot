@@ -22,6 +22,7 @@ STATE_FILE = Path(
     os.getenv("ATTENDANCE_STATE_FILE", str(Path(__file__).with_name("last_status.json")))
 )
 TIMEOUT_MS = 30_000
+NAVIGATION_TIMEOUT_MS = 60_000
 
 
 def required_env(name):
@@ -153,20 +154,43 @@ def collect_attendance(username=None, password=None):
         try:
             page = browser.new_page()
             page.set_default_timeout(TIMEOUT_MS)
+            page.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
 
             if login_url:
                 if not username or not password:
                     raise ValueError(
                         "Set PORTAL_USERNAME and PORTAL_PASSWORD when LOGIN_URL is set."
                     )
-                page.goto(login_url, wait_until="domcontentloaded")
+                username_selector = os.getenv(
+                    "LOGIN_USERNAME_SELECTOR", "#txtusername"
+                )
+                password_selector = os.getenv(
+                    "LOGIN_PASSWORD_SELECTOR", "#txtpassword"
+                )
+                try:
+                    page.goto(
+                        login_url,
+                        wait_until="commit",
+                        timeout=NAVIGATION_TIMEOUT_MS,
+                    )
+                    page.locator(username_selector).wait_for(
+                        state="visible",
+                        timeout=TIMEOUT_MS,
+                    )
+                    page.locator(password_selector).wait_for(
+                        state="visible",
+                        timeout=TIMEOUT_MS,
+                    )
+                except PlaywrightTimeoutError as error:
+                    raise RuntimeError(
+                        "The ERP login page or its login fields did not load in time. "
+                        "Try again; if it persists, verify the ERP is reachable from "
+                        "the hosting service."
+                    ) from error
+
                 login_page_url = page.url
-                page.locator(
-                    os.getenv("LOGIN_USERNAME_SELECTOR", "#txtusername")
-                ).fill(username)
-                page.locator(
-                    os.getenv("LOGIN_PASSWORD_SELECTOR", "#txtpassword")
-                ).fill(password)
+                page.locator(username_selector).fill(username)
+                page.locator(password_selector).fill(password)
                 page.locator(
                     os.getenv(
                         "LOGIN_SUBMIT_SELECTOR", 'button[onclick="return login()"]'
