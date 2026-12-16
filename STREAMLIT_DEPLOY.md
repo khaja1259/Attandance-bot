@@ -1,0 +1,58 @@
+# Streamlit attendance dashboard
+
+This is a password-protected, **manual-check** dashboard. It reads the ERP only
+when you click **Check attendance now**. Streamlit Community Cloud is not a
+reliable always-on scheduler, so this dashboard does not guarantee five-minute
+checks or alerts while closed. Use a Worker Cron Trigger or an always-on VM for
+that requirement.
+
+The portal's Attendance Details page shows cumulative subject totals, not
+day-by-day attendance events. The dashboard identifies a subject with missed
+classes when `Classes Held` is greater than `Classes Present`.
+
+## Local run
+
+From the project directory:
+
+```powershell
+python -m venv .streamlit-venv
+.\.streamlit-venv\Scripts\Activate.ps1
+python -m pip install -r .\requirements-streamlit.txt
+python -m playwright install chromium
+Copy-Item .\.streamlit\secrets.toml.example .\.streamlit\secrets.toml
+```
+
+Edit `.streamlit\secrets.toml` locally with a long dashboard password and
+rotated ERP/Telegram credentials. Never commit this file or send its contents
+in chat. Then start the app:
+
+```powershell
+python -m streamlit run .\streamlit_app.py
+```
+
+The first successful check records a baseline in the local
+`last_status_streamlit.json` file. Later manual checks compare against that
+baseline and can send a Telegram alert. Streamlit Community Cloud's local
+filesystem is not durable across all app restarts or redeployments, so this is
+not reliable duplicate prevention for a background monitor.
+
+## Streamlit Community Cloud
+
+1. Push the project to a GitHub repository you control. Do not commit
+   `.streamlit/secrets.toml`, `.env`, or credentials.
+2. In Community Cloud, create an app from that repository and select
+   `streamlit_app.py` as the entry point. The root `requirements.txt` installs
+   the Python dependencies; `packages.txt` lists Chromium's system libraries.
+3. In the app settings, add the same keys from
+   `.streamlit\secrets.toml.example` to **Secrets**, using only newly rotated
+   credentials and a strong `DASHBOARD_PASSWORD`.
+4. Deploy and test manually. The app attempts to install Chromium on the first
+   check if it is not already present; that first launch may take several
+   minutes or fail if the host cannot install/run the browser dependencies.
+5. Confirm the automated page is actually reading the attendance table before
+   relying on it. The current scraper has previously reported zero visible
+   tables, so successful deployment does not by itself mean live checks work.
+
+The Streamlit app only sends Telegram messages when a user manually checks and
+the table has changed relative to that browser session's baseline. It cannot
+replace a continuously running Telegram bot or scheduled worker.

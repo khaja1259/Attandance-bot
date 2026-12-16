@@ -1,0 +1,4 @@
+streamlit>=1.45,<2
+pandas>=2.2,<3
+playwright>=1.51,<2
+requests>=2.31,<3
