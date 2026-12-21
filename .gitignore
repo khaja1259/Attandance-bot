@@ -1,20 +1,59 @@
+# Secrets and local configuration
 .env
 .env.*
 !.env.example
 .streamlit/secrets.toml
-last_status_streamlit.json
-last_status_streamlit.json.tmp
+
+# Python
 .venv/
 venv/
+env/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node.js and build output
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+dist/
+build/
+out/
+coverage/
+
+# IDE and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*.log
+
+# Cloudflare local state and logs
+.wrangler/
+cloudflare/attendance-worker/.wrangler-config/
+
+# Local app state and diagnostics
+last_status_streamlit.json
+last_status_streamlit.json.tmp
 last_status.json
 attendance_bot_state.json
 attendance_debug.png
 debug_output/
+
+# Android local state and build output
 android/.gradle/
 android/**/build/
 android/local.properties
+
+# Local backend artifacts
 backend/venv/
 backend/__pycache__/
 backend/attendance.db

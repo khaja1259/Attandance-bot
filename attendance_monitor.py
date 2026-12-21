@@ -8,7 +8,6 @@ import os
 import re
 import sys
 import time
-from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -101,6 +100,98 @@ def parse_attendance_rows(table_rows):
     return header_index, table_text, absent_rows
 
 
+def parse_subject_attendance(table_rows):
+    """Return usable subject counts and percentages from an attendance table."""
+    parsed = parse_attendance_rows(table_rows)
+    if parsed is None:
+        return []
+
+    header_index = parsed[0]
+    header = [normalize(cell).casefold() for cell in table_rows[header_index]]
+    subject_column = next(i for i, cell in enumerate(header) if "subject" in cell)
+    held_column = next(
+        i for i, cell in enumerate(header) if "class" in cell and "held" in cell
+    )
+    present_column = next(
+        i for i, cell in enumerate(header) if "class" in cell and "present" in cell
+    )
+    percentage_column = next(
+        (i for i, cell in enumerate(header) if "percentage" in cell), None
+    )
+
+    subjects = []
+    for row in table_rows[header_index + 1:]:
+        if max(subject_column, held_column, present_column) >= len(row):
+            continue
+        subject = normalize(row[subject_column])
+        held = parse_count(row[held_column])
+        present = parse_count(row[present_column])
+        if not subject or held is None or present is None:
+            continue
+        percentage = (
+            normalize(row[percentage_column])
+            if percentage_column is not None and percentage_column < len(row)
+            else ""
+        )
+        subjects.append(
+            {
+                "subject": subject,
+                "held": held,
+                "present": present,
+                "percentage": percentage,
+            }
+        )
+    return subjects
+
+
+def parse_overall_percentage(text):
+    """Read Overall(%) when present; an empty value remains None."""
+    match = re.search(
+        r"Overall\s*\(\s*%\s*\)\s*[:\-]?\s*(\d+(?:\.\d+)?\s*%?)?",
+        text or "",
+        re.IGNORECASE,
+    )
+    if not match or not match.group(1):
+        return None
+    return normalize(match.group(1))
+
+
+def subject_state_key(subject):
+    # Keep subject names out of the on-disk state file.
+    return state_fingerprint(normalize(subject).casefold())
+
+
+def format_subject_update_alerts(subjects, previous_subjects):
+    """Create one precise alert for each newly held class with a clear outcome."""
+    previous_subjects = previous_subjects or {}
+    alerts = []
+    for item in subjects:
+        previous = previous_subjects.get(subject_state_key(item["subject"]))
+        if not previous:
+            continue
+
+        held_delta = item["held"] - previous.get("held", item["held"])
+        present_delta = item["present"] - previous.get("present", item["present"])
+        if held_delta <= 0:
+            continue
+
+        if present_delta == held_delta:
+            status = "✅ PRESENT"
+        elif present_delta == 0:
+            status = "❌ ABSENT"
+        else:
+            # A larger batch can contain both attended and missed classes; the
+            # requested rules do not define a single status for that case.
+            continue
+
+        percentage = item["percentage"] or "N/A"
+        alerts.append(
+            f"{status} in {item['subject']} "
+            f"(Present: {item['present']}/{item['held']}, {percentage})"
+        )
+    return alerts
+
+
 def format_change_alert(table_text, new_absent, table_changed):
     if not table_changed and not new_absent:
         return None
@@ -170,6 +261,30 @@ def write_state(table_hash, absent_rows):
         "state_version": 2,
         "table_hash": table_hash,
         "absent_fingerprints": [state_fingerprint(row) for row in absent_rows],
+    }
+    temporary_file = STATE_FILE.with_suffix(".json.tmp")
+    with temporary_file.open("w", encoding="utf-8") as state_file:
+        json.dump(state, state_file, ensure_ascii=False, indent=2)
+        state_file.write("\n")
+    os.replace(temporary_file, STATE_FILE)
+
+
+def write_monitor_state(table_hash, absent_rows, subjects, overall_percentage):
+    """Persist per-subject counters without writing subject names in plain text."""
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    subject_states = {
+        subject_state_key(item["subject"]): {
+            "held": item["held"],
+            "present": item["present"],
+        }
+        for item in subjects
+    }
+    state = {
+        "state_version": 3,
+        "table_hash": table_hash,
+        "absent_fingerprints": [state_fingerprint(row) for row in absent_rows],
+        "subjects": subject_states,
+        "overall_percentage": overall_percentage,
     }
     temporary_file = STATE_FILE.with_suffix(".json.tmp")
     with temporary_file.open("w", encoding="utf-8") as state_file:
@@ -354,37 +469,37 @@ def collect_attendance(username=None, password=None):
             if not table_text:
                 raise RuntimeError("The attendance table loaded but was empty.")
 
-            return table_text, absent_rows
+            subject_attendance = parse_subject_attendance(table_rows)
+            overall_percentage = parse_overall_percentage(
+                page.locator("body").inner_text()
+            )
+            return table_text, absent_rows, subject_attendance, overall_percentage
         finally:
             browser.close()
 
 
 def check_once(notify=True, alert_on_first_run=True):
     require_state_hmac_key()
-    table_text, absent_rows = collect_attendance()
+    table_text, absent_rows, subjects, overall_percentage = collect_attendance()
     table_hash = state_fingerprint(table_text)
     previous = read_state()
-    if previous is not None and previous.get("state_version") != 2:
+    if previous is not None and previous.get("state_version") not in {2, 3}:
         previous = None
 
-    if previous is None:
-        # A long-running monitor starts from a baseline; a one-shot run can alert
-        # about absences already present if using the default.
-        new_absent = absent_rows if alert_on_first_run else []
-        table_changed = False
+    previous_subjects = (
+        previous.get("subjects", {})
+        if previous is not None and previous.get("state_version") == 3
+        else {}
+    )
+    subject_alerts = format_subject_update_alerts(subjects, previous_subjects)
+    if previous is None and alert_on_first_run and absent_rows:
+        # Preserve the existing first-run missed-class notice. Counts are then
+        # saved as a baseline, so the same rows do not alert again next run.
+        alert_message = format_change_alert(table_text, absent_rows, False)
     else:
-        current_fingerprints = [state_fingerprint(row) for row in absent_rows]
-        new_fingerprint_counts = Counter(current_fingerprints) - Counter(
-            previous.get("absent_fingerprints", [])
-        )
-        new_absent = []
-        for row, fingerprint in zip(absent_rows, current_fingerprints):
-            if new_fingerprint_counts[fingerprint]:
-                new_absent.append(row)
-                new_fingerprint_counts[fingerprint] -= 1
-        table_changed = table_hash != previous.get("table_hash")
+        alert_message = "\n".join(subject_alerts) if subject_alerts else None
 
-    alert_message = format_change_alert(table_text, new_absent, table_changed)
+    table_changed = previous is not None and table_hash != previous.get("table_hash")
     if alert_message:
         if notify:
             send_telegram_message(alert_message)
@@ -393,14 +508,16 @@ def check_once(notify=True, alert_on_first_run=True):
         print("No attendance changes.")
 
     # Do not advance the saved state if Telegram delivery failed; the next run retries.
-    write_state(table_hash, absent_rows)
+    write_monitor_state(table_hash, absent_rows, subjects, overall_percentage)
     return {
         "table_text": table_text,
         "absent_rows": absent_rows,
-        "new_absent": new_absent,
+        "subjects": subjects,
+        "overall_percentage": overall_percentage,
+        "subject_alerts": subject_alerts,
         "table_changed": table_changed,
         "alert_message": alert_message,
-        "is_baseline": previous is None,
+        "is_baseline": not previous_subjects,
     }
 
 

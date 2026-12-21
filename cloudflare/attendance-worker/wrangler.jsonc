@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "attendance-monitor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "browser": { "binding": "BROWSER" },
+  "secrets": {
+    "required": [
+      "PORTAL_USERNAME",
+      "PORTAL_PASSWORD",
+      "TELEGRAM_BOT_TOKEN",
+      "TELEGRAM_CHAT_ID",
+      "ATTENDANCE_STATE_HMAC_KEY"
+    ]
+  },
+  "kv_namespaces": [
+    { "binding": "STATE", "id": "1194f55192044dc89b6da87923e44af4" }
+  ],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true }
+}
